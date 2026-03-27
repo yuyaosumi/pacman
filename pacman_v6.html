@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pacman</title>
+    <style>
+        body { 
+            background: #111; color: white; margin: 0; font-family: sans-serif;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            height: 100vh; overflow: hidden; touch-action: none;
+        }
+        canvas { 
+            border: 3px solid #1919A6; background: #000; box-shadow: 0 0 20px #1919A6;
+            max-width: 95vw; max-height: 70vh; 
+        }
+        #ui { width: 400px; display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 18px; }
+        #status { color: #FFFF00; font-weight: bold; }
+        #message { 
+            position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 32px; font-weight: bold; text-align: center; display: none;
+            background: rgba(0,0,0,0.8); padding: 20px; border-radius: 10px; z-index: 10;
+        }
+        /* ジョイスティックの見た目 */
+        #joystick-container {
+            position: fixed; bottom: 50px; left: 50px; width: 120px; height: 120px;
+            background: rgba(255, 255, 255, 0.1); border-radius: 50%; display: none; z-index: 5;
+        }
+        #joystick-knob {
+            position: absolute; width: 50px; height: 50px;
+            background: rgba(255, 255, 255, 0.5); border-radius: 50%;
+            top: 35px; left: 35px;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div>Score: <span id="score">0</span></div>
+        <div id="status"></div>
+    </div>
+    <div style="position: relative;">
+        <canvas id="gameCanvas" width="400" height="420"></canvas>
+        <div id="message"></div>
+    </div>
+    <div id="joystick-container"><div id="joystick-knob"></div></div>
+    
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const TILE_SIZE = 20;
+        const PLAYER_SPEED = 2; 
+        const GHOST_SPEED = 2; 
+
+        let score = 0;
+        let powerUpActive = false;
+        let powerUpTimer = null;
+        let isGameOver = false;
+
+        const initialMaze = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1],
+            [1,3,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,3,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,0,1,1,1,1,1,1,0,1,0,1,1,0,1],
+            [1,0,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,0,1],
+            [1,1,1,1,0,1,1,1,2,1,1,2,1,1,1,0,1,1,1,1],
+            [2,2,2,1,0,1,2,2,2,2,2,2,2,2,1,0,1,2,2,2],
+            [1,1,1,1,0,1,2,1,1,2,2,1,1,2,1,0,1,1,1,1],
+            [2,2,2,2,0,2,2,1,2,2,2,2,1,2,2,0,2,2,2,2],
+            [1,1,1,1,0,1,2,1,1,1,1,1,1,2,1,0,1,1,1,1],
+            [2,2,2,1,0,1,2,2,2,2,2,2,2,2,1,0,1,2,2,2],
+            [1,1,1,1,0,1,2,1,1,1,1,1,1,2,1,0,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1],
+            [1,3,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,3,1],
+            [1,1,0,1,0,1,0,1,1,1,1,1,1,0,1,0,1,0,1,1],
+            [1,0,0,0,0,1,0,0,0,1,1,0,0,0,1,0,0,0,0,1],
+            [1,0,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+
+        let maze = JSON.parse(JSON.stringify(initialMaze));
+        let pacman, ghosts;
+
+        // --- ジョイスティック変数 ---
+        let joystickActive = false;
+        let startX, startY;
+        const joystickContainer = document.getElementById("joystick-container");
+        const joystickKnob = document.getElementById("joystick-knob");
+
+        function initEntities() {
+            pacman = { x: 9 * 20, y: 15 * 20, dir: "right", nextDir: "right" };
+            ghosts = [
+                { x: 9 * 20, y: 7 * 20, color: "red", dir: "up", eaten: false },
+                { x: 10 * 20, y: 7 * 20, color: "pink", dir: "up", eaten: false },
+                { x: 9 * 20, y: 9 * 20, color: "cyan", dir: "up", eaten: false },
+                { x: 10 * 20, y: 9 * 20, color: "orange", dir: "up", eaten: false },
+                { x: 9 * 20, y: 8 * 20, color: "green", dir: "up", eaten: false }
+            ];
+            isGameOver = false;
+            score = 0;
+            powerUpActive = false;
+            document.getElementById("message").style.display = "none";
+            document.getElementById("status").innerText = "";
+        }
+
+        // キーボード入力
+        window.addEventListener("keydown", e => {
+            if (isGameOver) { location.reload(); return; }
+            if (e.key.includes("Arrow")) {
+                pacman.nextDir = e.key.replace("Arrow", "").toLowerCase();
+                e.preventDefault();
+            }
+        });
+
+        // --- タッチイベント（ジョイスティック） ---
+        window.addEventListener("touchstart", e => {
+            if (isGameOver) { location.reload(); return; }
+            const touch = e.touches[0];
+            joystickActive = true;
+            startX = touch.clientX;
+            startY = touch.clientY;
+            joystickContainer.style.display = "block";
+            joystickContainer.style.left = `${startX - 60}px`;
+            joystickContainer.style.top = `${startY - 60}px`;
+            joystickKnob.style.left = "35px";
+            joystickKnob.style.top = "35px";
+        });
+
+        window.addEventListener("touchmove", e => {
+            if (!joystickActive) return;
+            const touch = e.touches[0];
+            const dx = touch.clientX - startX;
+            const dy = touch.clientY - startY;
+            const distance = Math.min(Math.hypot(dx, dy), 50);
+            const angle = Math.atan2(dy, dx);
+
+            // スティックの表示更新
+            joystickKnob.style.left = `${35 + Math.cos(angle) * distance}px`;
+            joystickKnob.style.top = `${35 + Math.sin(angle) * distance}px`;
+
+            // 方向の決定（しきい値を超えたら）
+            if (distance > 20) {
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    pacman.nextDir = dx > 0 ? "right" : "left";
+                } else {
+                    pacman.nextDir = dy > 0 ? "down" : "up";
+                }
+            }
+        });
+
+        window.addEventListener("touchend", () => {
+            joystickActive = false;
+            joystickContainer.style.display = "none";
+        });
+
+        function isWall(x, y) {
+            const margin = 4;
+            const points = [{x:x+margin, y:y+margin}, {x:x+20-margin, y:y+margin}, {x:x+margin, y:y+20-margin}, {x:x+20-margin, y:y+20-margin}];
+            for (let p of points) {
+                let c = Math.floor(p.x / 20), r = Math.floor(p.y / 20);
+                if (r === 9 && (c < 0 || c >= 20)) continue;
+                if (r < 0 || r >= 21 || c < 0 || c >= 20 || maze[r][c] === 1) return true;
+            }
+            return false;
+        }
+
+        function checkWin() {
+            for (let r = 0; r < 21; r++) {
+                for (let c = 0; c < 20; c++) {
+                    if (maze[r][c] === 0 || maze[r][c] === 3) return false;
+                }
+            }
+            return true;
+        }
+
+        function update() {
+            if (isGameOver) return;
+
+            let tx = pacman.x, ty = pacman.y;
+            if (pacman.nextDir === "up") ty -= PLAYER_SPEED;
+            else if (pacman.nextDir === "down") ty += PLAYER_SPEED;
+            else if (pacman.nextDir === "left") tx -= PLAYER_SPEED;
+            else if (pacman.nextDir === "right") tx += PLAYER_SPEED;
+
+            if (!isWall(tx, ty)) { pacman.dir = pacman.nextDir; pacman.x = tx; pacman.y = ty; }
+            else {
+                let nx = pacman.x, ny = pacman.y;
+                if (pacman.dir === "up") ny -= PLAYER_SPEED;
+                else if (pacman.dir === "down") ny += PLAYER_SPEED;
+                else if (pacman.dir === "left") nx -= PLAYER_SPEED;
+                else if (pacman.dir === "right") nx += PLAYER_SPEED;
+                if (!isWall(nx, ny)) { pacman.x = nx; pacman.y = ny; }
+            }
+
+            if (pacman.x < -10) pacman.x = 390; if (pacman.x > 390) pacman.x = -10;
+
+            let gx = Math.floor((pacman.x + 10) / 20), gy = Math.floor((pacman.y + 10) / 20);
+            if (maze[gy] && maze[gy][gx] === 0) { maze[gy][gx] = 2; score += 10; }
+            else if (maze[gy] && maze[gy][gx] === 3) { maze[gy][gx] = 2; score += 50; startPowerUp(); }
+
+            if (checkWin()) {
+                isGameOver = true;
+                const msg = document.getElementById("message");
+                msg.innerHTML = "YOU WIN!<br><span style='font-size:20px'>Tap to restart</span>";
+                msg.style.color = "#00FF00"; msg.style.display = "block";
+            }
+
+            ghosts.forEach(g => {
+                if (Math.round(g.x) % 20 === 0 && Math.round(g.y) % 20 === 0) {
+                    g.x = Math.round(g.x); g.y = Math.round(g.y);
+                    let dirs = ["up", "down", "left", "right"];
+                    let opp = {up:"down", down:"up", left:"right", right:"left"}[g.dir];
+                    let valid = dirs.filter(d => {
+                        let nx = g.x + (d==="left"?-20:d==="right"?20:0), ny = g.y + (d==="up"?-20:d==="down"?20:0);
+                        let r = ny/20, c = nx/20;
+                        if (r === 9 && (c < 0 || c >= 20)) return true;
+                        return r>=0 && r<21 && c>=0 && c<20 && maze[r][c] !== 1 && d !== opp;
+                    });
+                    if (valid.length > 0) g.dir = valid[Math.floor(Math.random() * valid.length)];
+                }
+                if (g.dir === "up") g.y -= GHOST_SPEED; else if (g.dir === "down") g.y += GHOST_SPEED;
+                else if (g.dir === "left") g.x -= GHOST_SPEED; else if (g.dir === "right") g.x += GHOST_SPEED;
+
+                if (Math.hypot(pacman.x-g.x, pacman.y-g.y) < 15) {
+                    if (powerUpActive && !g.eaten) { g.eaten = true; g.x = 180; g.y = 180; score += 200; }
+                    else if (!powerUpActive || (powerUpActive && g.eaten)) {
+                        isGameOver = true;
+                        const msg = document.getElementById("message");
+                        msg.innerHTML = "GAME OVER<br><span style='font-size:20px'>Tap to restart</span>";
+                        msg.style.color = "#FF0000"; msg.style.display = "block";
+                    }
+                }
+            });
+            document.getElementById("score").innerText = score;
+        }
+
+        function startPowerUp() {
+            powerUpActive = true; ghosts.forEach(g => g.eaten = false);
+            if (powerUpTimer) clearInterval(powerUpTimer);
+            let time = 10;
+            document.getElementById("status").innerText = `POWER UP: ${time}s`;
+            powerUpTimer = setInterval(() => {
+                time--;
+                if (time <= 0) { powerUpActive = false; document.getElementById("status").innerText = ""; clearInterval(powerUpTimer); }
+                else { document.getElementById("status").innerText = `POWER UP: ${time}s`; }
+            }, 1000);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, 400, 420);
+            for (let r = 0; r < 21; r++) {
+                for (let c = 0; c < 20; c++) {
+                    if (maze[r][c] === 1) { ctx.fillStyle = "#1919A6"; ctx.fillRect(c*20, r*20, 20, 20); }
+                    else if (maze[r][c] === 0) { ctx.fillStyle = "#ffb8ae"; ctx.beginPath(); ctx.arc(c*20+10, r*20+10, 2, 0, 7); ctx.fill(); }
+                    else if (maze[r][c] === 3) { ctx.fillStyle = "#ffb8ae"; ctx.beginPath(); ctx.arc(c*20+10, r*20+10, 6, 0, 7); ctx.fill(); }
+                }
+            }
+            ctx.fillStyle = "yellow"; ctx.beginPath(); ctx.arc(pacman.x+10, pacman.y+10, 8, 0.2*Math.PI, 1.8*Math.PI); ctx.lineTo(pacman.x+10, pacman.y+10); ctx.fill();
+            ghosts.forEach(g => {
+                if (powerUpActive) { ctx.fillStyle = g.eaten ? "#333" : (Math.floor(Date.now()/200)%2 ? "#2121FF" : "#FFF"); }
+                else { ctx.fillStyle = g.color; }
+                ctx.fillRect(g.x+2, g.y+2, 16, 16);
+            });
+            update();
+            requestAnimationFrame(draw);
+        }
+
+        initEntities();
+        draw();
+    </script>
+</body>
+</html>
